@@ -5,6 +5,7 @@ import usersService from "./users.service.ts";
 
 
 export const getAllUsers = async (req: Request, res: Response) => {
+  
   const session = await auth.api.getSession({
     headers: fromNodeHeaders(req.headers),
   });
