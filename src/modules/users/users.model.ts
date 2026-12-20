@@ -5,11 +5,13 @@ import { db } from "../../config/db.ts";
 export type UserRole = "admin" | "user" | "seller";
 
 export type SellerStatus = "pending" | "approved" | "rejected";
+export type AccountType = "buyer" | "seller";
 
 export interface User {
   _id: ObjectId;
   name: string;
   email: string;
+  accountType?: AccountType;
   profileImage?: string;
   phone?: string;
   address?: string;
