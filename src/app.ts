@@ -13,8 +13,8 @@ app.use(
     credentials: true,
   }),
 );
-app.use(express.json());
 app.all("/api/auth/*splat", toNodeHandler(auth));
+app.use(express.json());
 app.use("/api/v1", router);
 app.use("/api/v1", (_req: Request, res: Response) => {
   res.status(404).json({ message: "API route not found." });

@@ -1,6 +1,7 @@
 import { APIError, betterAuth } from "better-auth";
 import { mongodbAdapter } from "better-auth/adapters/mongodb";
 import { client, db } from "../../config/db.ts";
+import { createSellerApplicationForUser } from "../admin/admin.service.ts";
 
 const secret = process.env.BETTER_AUTH_SECRET;
 
@@ -102,6 +103,21 @@ export const auth = betterAuth({
               sellerStatus: accountType === "seller" ? "pending" : undefined,
             },
           };
+        },
+        after: async (user) => {
+          if (user.accountType !== "seller") return;
+
+          await createSellerApplicationForUser({
+            userId: user.id,
+            businessName:
+              typeof user.businessName === "string"
+                ? user.businessName
+                : undefined,
+            businessDescription:
+              typeof user.businessDescription === "string"
+                ? user.businessDescription
+                : undefined,
+          });
         },
       },
     },
