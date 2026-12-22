@@ -43,3 +43,16 @@ export interface SellerOrder {
 
 export const listingCollection = db.collection<Listing>("listings");
 export const orderCollection = db.collection<SellerOrder>("orders");
+
+export async function ensureListingIndexes() {
+  await listingCollection.createIndexes([
+    {
+      key: { sellerId: 1, status: 1, createdAt: -1 },
+      name: "seller_listings_by_status",
+    },
+    {
+      key: { categoryId: 1, status: 1 },
+      name: "listings_by_category_status",
+    },
+  ]);
+}
