@@ -2,11 +2,13 @@ import app from "./app.ts";
 import { connectToMongoDB } from "./config/db.ts";
 import { migrateLegacySellerApplications } from "./modules/admin/admin.service.ts";
 import { ensureCategoryIndexes } from "./modules/categories/categories.service.ts";
+import { ensureListingIndexes } from "./modules/sellers/sellers.model.ts";
 
 const startServer = async () => {
   await connectToMongoDB();
   await migrateLegacySellerApplications();
   await ensureCategoryIndexes();
+  await ensureListingIndexes();
   const port = Number(process.env.PORT ?? 5000);
 
   app.listen(port, () => {
