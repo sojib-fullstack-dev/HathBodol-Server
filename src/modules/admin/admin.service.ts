@@ -1,5 +1,6 @@
-import { MongoServerError, type WithId } from "mongodb";
-import { client } from "../../config/db.ts";
+import { GridFSBucket, MongoServerError, type WithId } from "mongodb";
+import { Readable } from "node:stream";
+import { client, db } from "../../config/db.ts";
 import { userCollectionName, type User } from "../users/users.model.ts";
 import {
   ObjectId,
@@ -15,6 +16,13 @@ type SellerApplicationData = {
 
 type SellerApplicationStatus = "pending" | "approved" | "rejected";
 type StoredSellerApplication = WithId<SellerApplication>;
+type SellerDocumentMimeType =
+  | "application/pdf"
+  | "image/jpeg"
+  | "image/png";
+const sellerApplicationDocuments = new GridFSBucket(db, {
+  bucketName: "sellerApplicationDocuments",
+});
 
 function toSellerApplicationResponse(
   application: StoredSellerApplication,
@@ -36,6 +44,7 @@ function toSellerApplicationResponse(
     sellerStatus: application.status,
     businessName: application.businessName,
     businessDescription: application.businessDescription,
+    hasDocument: Boolean(application.documentFileId),
     phone: user.phone,
     address: user.address,
     reviewedBy: application.reviewedBy?.toHexString(),
@@ -44,6 +53,198 @@ function toSellerApplicationResponse(
     updatedAt: application.updatedAt,
   };
 }
+
+function isValidSellerDocument(buffer: Buffer, mimeType: SellerDocumentMimeType) {
+  if (mimeType === "application/pdf") {
+    return buffer.subarray(0, 5).toString("ascii") === "%PDF-";
+  }
+  if (mimeType === "image/jpeg") {
+    return buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff;
+  }
+  return buffer
+    .subarray(0, 8)
+    .equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]));
+}
+
+const loadCurrentSellerApplication = async (userId: string) => {
+  if (!ObjectId.isValid(userId)) return null;
+  const application = await sellerApplicationCollection
+    .find({ userId: new ObjectId(userId) })
+    .sort({ createdAt: -1 })
+    .limit(1)
+    .next();
+  if (!application) return null;
+  return {
+    id: application._id.toHexString(),
+    businessName: application.businessName,
+    businessDescription: application.businessDescription,
+    status: application.status,
+    hasDocument: Boolean(application.documentFileId),
+    createdAt: application.createdAt,
+    reviewedAt: application.reviewedAt,
+  };
+};
+
+const reapplyForSellerAccount = async (userId: string) => {
+  if (!ObjectId.isValid(userId)) return { kind: "invalid-user" as const };
+  const applicantId = new ObjectId(userId);
+  const session = client.startSession();
+  const result: {
+    value:
+      | { kind: "not-seller" }
+      | { kind: "already-pending" }
+      | { kind: "already-approved" }
+      | { kind: "reapplied" };
+  } = { value: { kind: "not-seller" } };
+
+  try {
+    await session.withTransaction(async () => {
+      const user = await userCollectionName.findOne(
+        { _id: applicantId },
+        { session },
+      );
+      if (!user || user.accountType !== "seller") {
+        result.value = { kind: "not-seller" };
+        return;
+      }
+      const previousApplication = await sellerApplicationCollection
+        .find({ userId: applicantId }, { session })
+        .sort({ createdAt: -1 })
+        .limit(1)
+        .next();
+      if (previousApplication?.status === "pending") {
+        result.value = { kind: "already-pending" };
+        return;
+      }
+      if (previousApplication?.status === "approved") {
+        result.value = { kind: "already-approved" };
+        return;
+      }
+
+      const now = new Date();
+      await sellerApplicationCollection.insertOne(
+        {
+          userId: applicantId,
+          businessName:
+            previousApplication?.businessName || user.businessName || "",
+          businessDescription:
+            previousApplication?.businessDescription ||
+            user.businessDescription,
+          status: "pending",
+          createdAt: now,
+          updatedAt: now,
+        },
+        { session },
+      );
+      await userCollectionName.updateOne(
+        { _id: applicantId },
+        { $set: { sellerStatus: "pending", role: "user", updatedAt: now } },
+        { session },
+      );
+      result.value = { kind: "reapplied" };
+    });
+    return result.value;
+  } finally {
+    await session.endSession();
+  }
+};
+
+const saveSellerApplicationDocument = async (
+  userId: string,
+  input: {
+    imageBase64: string;
+    mimeType: SellerDocumentMimeType;
+    fileName: string;
+  },
+) => {
+  if (!ObjectId.isValid(userId)) return { kind: "invalid-user" as const };
+  const applicantId = new ObjectId(userId);
+  const application = await sellerApplicationCollection
+    .find({ userId: applicantId, status: "pending" })
+    .sort({ createdAt: -1 })
+    .limit(1)
+    .next();
+  if (!application) return { kind: "no-pending-application" as const };
+
+  if (
+    !/^[A-Za-z0-9+/]+={0,2}$/.test(input.imageBase64) ||
+    input.imageBase64.length > 7_000_000
+  ) {
+    return { kind: "invalid-document" as const };
+  }
+  const contents = Buffer.from(input.imageBase64, "base64");
+  if (
+    contents.length === 0 ||
+    contents.length > 5 * 1024 * 1024 ||
+    !isValidSellerDocument(contents, input.mimeType)
+  ) {
+    return { kind: "invalid-document" as const };
+  }
+
+  const originalName = input.fileName.replace(/[^\w.-]/g, "_").slice(0, 100);
+  const upload = sellerApplicationDocuments.openUploadStream(
+    `${application._id.toHexString()}-${originalName || "document"}`,
+    {
+      metadata: {
+        applicationId: application._id,
+        contentType: input.mimeType,
+        userId: applicantId,
+      },
+    },
+  );
+
+  await new Promise<void>((resolve, reject) => {
+    upload.once("finish", resolve);
+    upload.once("error", reject);
+    Readable.from([contents]).pipe(upload);
+  });
+
+  const updated = await sellerApplicationCollection.updateOne(
+    { _id: application._id, status: "pending" },
+    {
+      $set: {
+        documentFileId: upload.id,
+        documentFileName: originalName || "seller-document",
+        documentMimeType: input.mimeType,
+        updatedAt: new Date(),
+      },
+    },
+  );
+  if (updated.matchedCount !== 1) {
+    await sellerApplicationDocuments.delete(upload.id);
+    return { kind: "application-changed" as const };
+  }
+  if (application.documentFileId) {
+    await sellerApplicationDocuments.delete(application.documentFileId);
+  }
+  return { kind: "saved" as const };
+};
+
+const loadSellerApplicationDocument = async (applicationId: string) => {
+  if (!ObjectId.isValid(applicationId)) return null;
+  const application = await sellerApplicationCollection.findOne({
+    _id: new ObjectId(applicationId),
+  });
+  if (
+    !application?.documentFileId ||
+    !application.documentMimeType ||
+    !application.documentFileName
+  ) {
+    return null;
+  }
+  const files = await sellerApplicationDocuments
+    .find({ _id: application.documentFileId })
+    .toArray();
+  if (files.length === 0) return null;
+
+  return {
+    fileName: application.documentFileName,
+    mimeType: application.documentMimeType,
+    stream: sellerApplicationDocuments.openDownloadStream(
+      application.documentFileId,
+    ),
+  };
+};
 
 export async function createSellerApplicationForUser({
   userId,
@@ -186,6 +387,7 @@ const reviewSellerApplication = async (
     value:
       | { kind: "not-found" }
       | { kind: "already-reviewed" }
+      | { kind: "missing-document" }
       | {
           kind: "updated";
           application: ReturnType<typeof toSellerApplicationResponse>;
@@ -204,6 +406,10 @@ const reviewSellerApplication = async (
       }
       if (application.status !== "pending") {
         result.value = { kind: "already-reviewed" };
+        return;
+      }
+      if (status === "approved" && !application.documentFileId) {
+        result.value = { kind: "missing-document" };
         return;
       }
 
@@ -265,6 +471,10 @@ const adminService = {
   loadSellerApplications,
   loadSellerApplicationById,
   reviewSellerApplication,
+  loadCurrentSellerApplication,
+  reapplyForSellerAccount,
+  saveSellerApplicationDocument,
+  loadSellerApplicationDocument,
 };
 
 export default adminService;

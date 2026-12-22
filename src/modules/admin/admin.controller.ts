@@ -74,6 +74,11 @@ const reviewSellerApplication = async (req: Request, res: Response) => {
         message: "This seller application has already been reviewed.",
       });
     }
+    if (result.kind === "missing-document") {
+      return res.status(409).json({
+        message: "The applicant must upload a valid identity document before approval.",
+      });
+    }
     return res.json(result.application);
   } catch (error) {
     console.error("Could not review seller application.", error);
@@ -83,8 +88,46 @@ const reviewSellerApplication = async (req: Request, res: Response) => {
   }
 };
 
+const downloadSellerApplicationDocument = async (
+  req: Request,
+  res: Response,
+) => {
+  if (!(await getAdminUser(req, res))) return;
+
+  try {
+    const document = await adminService.loadSellerApplicationDocument(
+      String(req.params.id),
+    );
+    if (!document) {
+      return res.status(404).json({ message: "Identity document not found." });
+    }
+    res.setHeader("Content-Type", document.mimeType);
+    res.setHeader(
+      "Content-Disposition",
+      `attachment; filename="${document.fileName}"`,
+    );
+    res.setHeader("Cache-Control", "private, no-store");
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    document.stream.on("error", (error) => {
+      console.error("Could not stream seller identity document.", error);
+      if (res.headersSent) {
+        res.destroy(error);
+      } else {
+        res.status(500).json({ message: "Could not download identity document." });
+      }
+    });
+    document.stream.pipe(res);
+  } catch (error) {
+    console.error("Could not load seller identity document.", error);
+    return res.status(500).json({
+      message: "Could not download identity document.",
+    });
+  }
+};
+
 export default {
   getSellerApplications,
   getSellerApplicationById,
   reviewSellerApplication,
+  downloadSellerApplicationDocument,
 };

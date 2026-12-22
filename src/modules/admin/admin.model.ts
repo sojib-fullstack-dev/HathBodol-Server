@@ -8,6 +8,9 @@ export interface SellerApplication {
   userId: ObjectId;
   businessName: string;
   businessDescription?: string;
+  documentFileId?: ObjectId;
+  documentFileName?: string;
+  documentMimeType?: "application/pdf" | "image/jpeg" | "image/png";
   status: SellerApplicationStatus;
   reviewedBy?: ObjectId;
   reviewedAt?: Date;

@@ -16,6 +16,10 @@ adminRouter.patch(
   "/seller-applications/:id/status",
   adminController.reviewSellerApplication,
 );
+adminRouter.get(
+  "/seller-applications/:id/document",
+  adminController.downloadSellerApplicationDocument,
+);
 adminRouter.get("/categories", categoriesController.listAdminCategories);
 adminRouter.post("/categories", categoriesController.createCategory);
 adminRouter.patch("/categories/:id", categoriesController.updateCategory);
