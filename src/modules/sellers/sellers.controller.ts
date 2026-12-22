@@ -5,21 +5,27 @@ import type { SellerApplicationStatus } from "./sellers.model.ts";
 import sellersService from "./sellers.service.ts";
 
 const requireAdmin = async (req: Request, res: Response) => {
-  const session = await auth.api.getSession({
-    headers: fromNodeHeaders(req.headers),
-  });
+  try {
+    const session = await auth.api.getSession({
+      headers: fromNodeHeaders(req.headers),
+    });
 
-  if (!session) {
-    res.status(401).json({ message: "You must sign in first." });
+    if (!session) {
+      res.status(401).json({ message: "You must sign in first." });
+      return false;
+    }
+
+    if (session.user.role !== "admin") {
+      res.status(403).json({ message: "Admin access is required." });
+      return false;
+    }
+
+    return true;
+  } catch (error) {
+    console.error("Could not verify admin session.", error);
+    res.status(500).json({ message: "Could not verify admin session." });
     return false;
   }
-
-  if (session.user.role !== "admin") {
-    res.status(403).json({ message: "Admin access is required." });
-    return false;
-  }
-
-  return true;
 };
 
 const getApplications = async (req: Request, res: Response) => {
