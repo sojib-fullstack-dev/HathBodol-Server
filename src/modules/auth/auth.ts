@@ -60,6 +60,26 @@ export const auth = betterAuth({
         defaultValue: false,
         input: false,
       },
+      businessName: {
+        type: "string",
+        required: false,
+        input: true,
+      },
+      businessDescription: {
+        type: "string",
+        required: false,
+        input: true,
+      },
+      phone: {
+        type: "string",
+        required: false,
+        input: true,
+      },
+      address: {
+        type: "string",
+        required: false,
+        input: true,
+      },
     },
   },
   databaseHooks: {

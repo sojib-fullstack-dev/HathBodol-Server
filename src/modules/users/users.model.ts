@@ -11,6 +11,7 @@ export interface User {
   _id: ObjectId;
   name: string;
   email: string;
+  image?: string;
   accountType?: AccountType;
   profileImage?: string;
   phone?: string;

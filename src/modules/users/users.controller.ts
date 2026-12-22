@@ -3,7 +3,6 @@ import { fromNodeHeaders } from "better-auth/node";
 import { auth } from "../auth/auth.ts";
 import usersService from "./users.service.ts";
 
-
 export const getAllUsers = async (req: Request, res: Response) => {
   
   const session = await auth.api.getSession({
