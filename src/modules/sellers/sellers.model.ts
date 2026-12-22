@@ -1,0 +1,45 @@
+import type { ObjectId } from "mongodb";
+import { db } from "../../config/db.ts";
+
+export type ListingStatus = "pending" | "approved" | "rejected" | "sold";
+export type ListingCondition = "new" | "like-new" | "used" | "refurbished";
+
+export interface Listing {
+  _id?: ObjectId;
+  sellerId: ObjectId;
+  title: string;
+  description: string;
+  images: string[];
+  price: number;
+  categoryId: ObjectId;
+  condition: ListingCondition;
+  location: string;
+  status: ListingStatus;
+  isFeatured: boolean;
+  views: number;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+export type SellerOrderStatus =
+  | "pending"
+  | "confirmed"
+  | "shipped"
+  | "delivered"
+  | "cancelled"
+  | "refunded";
+
+export interface SellerOrder {
+  _id?: ObjectId;
+  buyerId: ObjectId;
+  sellerId: ObjectId;
+  listingId: ObjectId;
+  amount: number;
+  status: SellerOrderStatus;
+  paymentStatus: "unpaid" | "paid" | "failed" | "refunded";
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+export const listingCollection = db.collection<Listing>("listings");
+export const orderCollection = db.collection<SellerOrder>("orders");

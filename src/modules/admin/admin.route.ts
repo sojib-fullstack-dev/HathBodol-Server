@@ -1,4 +1,5 @@
 import { Router } from "express";
+import categoriesController from "../categories/categories.controller.ts";
 import adminController from "./admin.controller.ts";
 
 const adminRouter = Router();
@@ -15,5 +16,9 @@ adminRouter.patch(
   "/seller-applications/:id/status",
   adminController.reviewSellerApplication,
 );
+adminRouter.get("/categories", categoriesController.listAdminCategories);
+adminRouter.post("/categories", categoriesController.createCategory);
+adminRouter.patch("/categories/:id", categoriesController.updateCategory);
+adminRouter.delete("/categories/:id", categoriesController.deleteCategory);
 
 export default adminRouter;

@@ -1,42 +1,9 @@
 import type { Request, Response } from "express";
-import { ObjectId } from "mongodb";
-import { fromNodeHeaders } from "better-auth/node";
-import { auth } from "../auth/auth.ts";
-import { userCollectionName } from "../users/users.model.ts";
+import { getAdminUser } from "../../middleware/auth.middleware.ts";
 import adminService from "./admin.service.ts";
 
-async function getAdminId(req: Request, res: Response) {
-  try {
-    const session = await auth.api.getSession({
-      headers: fromNodeHeaders(req.headers),
-    });
-    if (!session) {
-      res.status(401).json({ message: "You must sign in first." });
-      return null;
-    }
-    if (!ObjectId.isValid(session.user.id)) {
-      res.status(401).json({ message: "Your session is no longer valid." });
-      return null;
-    }
-
-    const user = await userCollectionName.findOne({
-      _id: new ObjectId(session.user.id),
-    });
-    if (!user || user.role !== "admin" || user.isBanned) {
-      res.status(403).json({ message: "Admin access is required." });
-      return null;
-    }
-
-    return user._id.toHexString();
-  } catch (error) {
-    console.error("Could not verify admin access.", error);
-    res.status(500).json({ message: "Could not verify admin access." });
-    return null;
-  }
-}
-
 const getSellerApplications = async (req: Request, res: Response) => {
-  if (!(await getAdminId(req, res))) return;
+  if (!(await getAdminUser(req, res))) return;
 
   const status = req.query.status;
   if (
@@ -64,7 +31,7 @@ const getSellerApplications = async (req: Request, res: Response) => {
 };
 
 const getSellerApplicationById = async (req: Request, res: Response) => {
-  if (!(await getAdminId(req, res))) return;
+  if (!(await getAdminUser(req, res))) return;
 
   try {
     const application = await adminService.loadSellerApplicationById(
@@ -83,8 +50,8 @@ const getSellerApplicationById = async (req: Request, res: Response) => {
 };
 
 const reviewSellerApplication = async (req: Request, res: Response) => {
-  const adminId = await getAdminId(req, res);
-  if (!adminId) return;
+  const admin = await getAdminUser(req, res);
+  if (!admin) return;
 
   const status = req.body?.status;
   if (status !== "approved" && status !== "rejected") {
@@ -97,7 +64,7 @@ const reviewSellerApplication = async (req: Request, res: Response) => {
     const result = await adminService.reviewSellerApplication(
       String(req.params.id),
       status,
-      adminId,
+      admin._id.toHexString(),
     );
     if (result.kind === "not-found") {
       return res.status(404).json({ message: "Seller application not found." });
