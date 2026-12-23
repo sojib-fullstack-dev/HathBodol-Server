@@ -3,12 +3,14 @@ import { connectToMongoDB } from "./config/db.ts";
 import { migrateLegacySellerApplications } from "./modules/admin/admin.service.ts";
 import { ensureCategoryIndexes } from "./modules/categories/categories.service.ts";
 import { ensureListingIndexes } from "./modules/sellers/sellers.model.ts";
+import { ensureBuyerIndexes } from "./modules/buyers/buyers.model.ts";
 
 const startServer = async () => {
   await connectToMongoDB();
   await migrateLegacySellerApplications();
   await ensureCategoryIndexes();
   await ensureListingIndexes();
+  await ensureBuyerIndexes();
   const port = Number(process.env.PORT ?? 5000);
 
   app.listen(port, () => {
