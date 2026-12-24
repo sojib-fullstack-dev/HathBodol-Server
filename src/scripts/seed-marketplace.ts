@@ -316,6 +316,26 @@ async function seedMarketplace() {
       }
     }
 
+    // 5. Ensure demo buyer has sample wishlist items from approved listings
+    if ((buyer.wishlist?.length ?? 0) === 0) {
+      const approvedListings = await listingCollection
+        .find({ status: "approved" })
+        .sort({ createdAt: -1 })
+        .limit(3)
+        .toArray();
+      if (approvedListings.length > 0) {
+        await userCollectionName.updateOne(
+          { _id: buyer._id },
+          {
+            $set: {
+              wishlist: approvedListings.map((item) => item._id!),
+              updatedAt: now,
+            },
+          },
+        );
+      }
+    }
+
     console.log("Marketplace seed completed successfully.");
     console.log("Demo Seller -> seller@hathbodol.com / Seller@1234");
     console.log("Demo Buyer  -> buyer@hathbodol.com / Buyer@1234");
