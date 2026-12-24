@@ -591,6 +591,108 @@ const reviewSellerApplication = async (
   }
 };
 
+const escapeRegex = (value: string) =>
+  value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+const toAdminUserResponse = (user: User) => ({
+  id: user._id.toHexString(),
+  name: user.name,
+  email: user.email,
+  image: user.profileImage ?? user.image ?? null,
+  role: user.role ?? "user",
+  sellerStatus: user.sellerStatus ?? null,
+  isBanned: Boolean(user.isBanned),
+  businessName: user.businessName ?? null,
+  phone: user.phone ?? null,
+  createdAt: user.createdAt,
+});
+
+const loadUsers = async (filters: {
+  search?: string;
+  role?: string;
+  status?: string;
+}) => {
+  const query: Record<string, unknown> = {};
+
+  if (
+    filters.role === "user" ||
+    filters.role === "seller" ||
+    filters.role === "admin"
+  ) {
+    query.role = filters.role;
+  }
+
+  if (filters.status === "banned") {
+    query.isBanned = true;
+  } else if (filters.status === "active") {
+    query.isBanned = { $ne: true };
+  }
+
+  const trimmedSearch = filters.search?.trim();
+  if (trimmedSearch) {
+    const pattern = new RegExp(escapeRegex(trimmedSearch), "i");
+    query.$or = [{ name: pattern }, { email: pattern }];
+  }
+
+  const users = await userCollectionName
+    .find(query)
+    .sort({ createdAt: -1 })
+    .limit(200)
+    .toArray();
+
+  return users.map(toAdminUserResponse);
+};
+
+const setUserBanStatus = async (
+  userId: string,
+  adminId: string,
+  isBanned: boolean,
+) => {
+  if (!ObjectId.isValid(userId)) return { kind: "not-found" as const };
+  if (userId === adminId) return { kind: "self-action" as const };
+
+  const target = await userCollectionName.findOne({ _id: new ObjectId(userId) });
+  if (!target) return { kind: "not-found" as const };
+  if (target.role === "admin") return { kind: "protected-admin" as const };
+
+  const updated = await userCollectionName.findOneAndUpdate(
+    { _id: target._id },
+    { $set: { isBanned, updatedAt: new Date() } },
+    { returnDocument: "after" },
+  );
+  if (!updated) return { kind: "not-found" as const };
+
+  return { kind: "updated" as const, user: toAdminUserResponse(updated) };
+};
+
+const promoteUserToSeller = async (userId: string) => {
+  if (!ObjectId.isValid(userId)) return { kind: "not-found" as const };
+
+  const target = await userCollectionName.findOne({ _id: new ObjectId(userId) });
+  if (!target) return { kind: "not-found" as const };
+  if (target.role === "admin") return { kind: "protected-admin" as const };
+  if (target.isBanned) return { kind: "banned-user" as const };
+  if (target.role === "seller" && target.sellerStatus === "approved") {
+    return { kind: "already-seller" as const };
+  }
+
+  const updated = await userCollectionName.findOneAndUpdate(
+    { _id: target._id },
+    {
+      $set: {
+        role: "seller",
+        accountType: "seller",
+        sellerStatus: "approved",
+        updatedAt: new Date(),
+      },
+    },
+    { returnDocument: "after" },
+  );
+  if (!updated) return { kind: "not-found" as const };
+
+  return { kind: "updated" as const, user: toAdminUserResponse(updated) };
+};
+
 const adminService = {
   loadDashboard,
   loadListings,
@@ -602,6 +704,9 @@ const adminService = {
   reapplyForSellerAccount,
   saveSellerApplicationDocument,
   loadSellerApplicationDocument,
+  loadUsers,
+  setUserBanStatus,
+  promoteUserToSeller,
 };
 
 export default adminService;

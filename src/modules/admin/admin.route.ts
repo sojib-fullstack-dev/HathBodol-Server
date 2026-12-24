@@ -5,6 +5,9 @@ import adminController from "./admin.controller.ts";
 const adminRouter = Router();
 
 adminRouter.get("/dashboard", adminController.getDashboard);
+adminRouter.get("/users", adminController.getUsers);
+adminRouter.patch("/users/:id/ban", adminController.toggleUserBan);
+adminRouter.patch("/users/:id/promote", adminController.promoteUserToSeller);
 adminRouter.get("/listings", adminController.getListings);
 adminRouter.patch("/listings/:id/status", adminController.reviewListing);
 adminRouter.get(

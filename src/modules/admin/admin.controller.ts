@@ -188,6 +188,77 @@ const downloadSellerApplicationDocument = async (
   }
 };
 
+const getUsers = async (req: Request, res: Response) => {
+  if (!(await getAdminUser(req, res))) return;
+
+  try {
+    const search =
+      typeof req.query.search === "string" ? req.query.search : undefined;
+    const role = typeof req.query.role === "string" ? req.query.role : undefined;
+    const status =
+      typeof req.query.status === "string" ? req.query.status : undefined;
+    return res.json(await adminService.loadUsers({ search, role, status }));
+  } catch (error) {
+    console.error("Could not load admin users.", error);
+    return res.status(500).json({ message: "Could not load users." });
+  }
+};
+
+const toggleUserBan = async (req: Request, res: Response) => {
+  const admin = await getAdminUser(req, res);
+  if (!admin) return;
+
+  const isBanned = req.body?.isBanned;
+  if (typeof isBanned !== "boolean") {
+    return res.status(400).json({ message: "isBanned must be a boolean." });
+  }
+
+  try {
+    const result = await adminService.setUserBanStatus(
+      String(req.params.id),
+      admin._id.toHexString(),
+      isBanned,
+    );
+    if (result.kind === "not-found") {
+      return res.status(404).json({ message: "User not found." });
+    }
+    if (result.kind === "self-action") {
+      return res.status(409).json({ message: "You cannot ban your own account." });
+    }
+    if (result.kind === "protected-admin") {
+      return res.status(409).json({ message: "Admin accounts cannot be banned." });
+    }
+    return res.json(result.user);
+  } catch (error) {
+    console.error("Could not update user ban status.", error);
+    return res.status(500).json({ message: "Could not update user status." });
+  }
+};
+
+const promoteUserToSeller = async (req: Request, res: Response) => {
+  if (!(await getAdminUser(req, res))) return;
+
+  try {
+    const result = await adminService.promoteUserToSeller(String(req.params.id));
+    if (result.kind === "not-found") {
+      return res.status(404).json({ message: "User not found." });
+    }
+    if (result.kind === "protected-admin") {
+      return res.status(409).json({ message: "Admin accounts cannot be changed." });
+    }
+    if (result.kind === "banned-user") {
+      return res.status(409).json({ message: "Unban the user before promoting to seller." });
+    }
+    if (result.kind === "already-seller") {
+      return res.status(409).json({ message: "User is already an approved seller." });
+    }
+    return res.json(result.user);
+  } catch (error) {
+    console.error("Could not promote user to seller.", error);
+    return res.status(500).json({ message: "Could not promote user." });
+  }
+};
+
 export default {
   getDashboard,
   getListings,
@@ -196,4 +267,7 @@ export default {
   getSellerApplicationById,
   reviewSellerApplication,
   downloadSellerApplicationDocument,
+  getUsers,
+  toggleUserBan,
+  promoteUserToSeller,
 };
