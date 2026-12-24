@@ -65,6 +65,36 @@ const reviewListing = async (req: Request, res: Response) => {
   }
 };
 
+const setListingFeatured = async (req: Request, res: Response) => {
+  if (!(await getAdminUser(req, res))) return;
+  const isFeatured = req.body?.isFeatured;
+  if (typeof isFeatured !== "boolean") {
+    return res.status(400).json({ message: "isFeatured must be a boolean." });
+  }
+
+  try {
+    const result = await adminService.setListingFeatured(
+      String(req.params.id),
+      isFeatured,
+    );
+    if (result.kind === "not-found") {
+      return res.status(404).json({ message: "Listing not found." });
+    }
+    if (result.kind === "not-approved") {
+      return res.status(409).json({
+        message: "Only approved listings can be featured.",
+      });
+    }
+    return res.json({
+      message: result.isFeatured ? "Listing featured." : "Listing unfeatured.",
+      isFeatured: result.isFeatured,
+    });
+  } catch (error) {
+    console.error("Could not update featured listing.", error);
+    return res.status(500).json({ message: "Could not update featured listing." });
+  }
+};
+
 const getSellerApplications = async (req: Request, res: Response) => {
   if (!(await getAdminUser(req, res))) return;
 
@@ -354,6 +384,7 @@ export default {
   getDashboard,
   getListings,
   reviewListing,
+  setListingFeatured,
   getSellerApplications,
   getSellerApplicationById,
   reviewSellerApplication,

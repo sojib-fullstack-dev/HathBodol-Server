@@ -370,6 +370,10 @@ const loadSellerApplications = async (status?: SellerApplicationStatus) => {
 };
 
 const loadDashboard = async () => {
+  const monthStart = new Date();
+  monthStart.setUTCDate(1);
+  monthStart.setUTCHours(0, 0, 0, 0);
+  monthStart.setUTCMonth(monthStart.getUTCMonth() - 5);
   const [
     totalUsers,
     totalSellers,
@@ -377,6 +381,10 @@ const loadDashboard = async () => {
     totalOrders,
     listingStatuses,
     orders,
+    orderTrend,
+    popularCategories,
+    applicationStatuses,
+    applicationTrend,
   ] = await Promise.all([
     userCollectionName.countDocuments({ role: "user" }),
     userCollectionName.countDocuments({ role: "seller" }),
@@ -388,6 +396,98 @@ const loadDashboard = async () => {
       ])
       .toArray(),
     orderCollection.find().sort({ createdAt: -1 }).limit(5).toArray(),
+    orderCollection
+      .aggregate<{
+        _id: { year: number; month: number };
+        count: number;
+      }>([
+        { $match: { createdAt: { $gte: monthStart } } },
+        {
+          $group: {
+            _id: {
+              year: { $year: "$createdAt" },
+              month: { $month: "$createdAt" },
+            },
+            count: { $sum: 1 },
+          },
+        },
+        { $sort: { "_id.year": 1, "_id.month": 1 } },
+      ])
+      .toArray(),
+    listingCollection
+      .aggregate<{
+        category: string;
+        listingCount: number;
+        views: number;
+      }>([
+        { $match: { status: "approved" } },
+        {
+          $group: {
+            _id: "$categoryId",
+            listingCount: { $sum: 1 },
+            views: { $sum: "$views" },
+          },
+        },
+        { $sort: { views: -1, listingCount: -1 } },
+        { $limit: 5 },
+        {
+          $lookup: {
+            from: "categories",
+            localField: "_id",
+            foreignField: "_id",
+            as: "categoryData",
+          },
+        },
+        {
+          $unwind: {
+            path: "$categoryData",
+            preserveNullAndEmptyArrays: true,
+          },
+        },
+        {
+          $project: {
+            _id: 0,
+            category: { $ifNull: ["$categoryData.name", "Other"] },
+            listingCount: 1,
+            views: 1,
+          },
+        },
+      ])
+      .toArray(),
+    sellerApplicationCollection
+      .aggregate<{ _id: SellerApplicationStatus; count: number }>([
+        { $group: { _id: "$status", count: { $sum: 1 } } },
+      ])
+      .toArray(),
+    sellerApplicationCollection
+      .aggregate<{
+        _id: { year: number; month: number };
+        approved: number;
+        rejected: number;
+      }>([
+        {
+          $match: {
+            reviewedAt: { $gte: monthStart },
+            status: { $in: ["approved", "rejected"] },
+          },
+        },
+        {
+          $group: {
+            _id: {
+              year: { $year: "$reviewedAt" },
+              month: { $month: "$reviewedAt" },
+            },
+            approved: {
+              $sum: { $cond: [{ $eq: ["$status", "approved"] }, 1, 0] },
+            },
+            rejected: {
+              $sum: { $cond: [{ $eq: ["$status", "rejected"] }, 1, 0] },
+            },
+          },
+        },
+        { $sort: { "_id.year": 1, "_id.month": 1 } },
+      ])
+      .toArray(),
   ]);
   const [buyers, listings] = await Promise.all([
     userCollectionName
@@ -406,6 +506,33 @@ const loadDashboard = async () => {
   const statusCounts = new Map(
     listingStatuses.map(({ _id, count }) => [_id, count]),
   );
+  const applicationCounts = new Map(
+    applicationStatuses.map(({ _id, count }) => [_id, count]),
+  );
+  const orderCountsByMonth = new Map(
+    orderTrend.map((item) => [
+      `${item._id.year}-${item._id.month}`,
+      item.count,
+    ]),
+  );
+  const applicationDecisionsByMonth = new Map(
+    applicationTrend.map((item) => [
+      `${item._id.year}-${item._id.month}`,
+      { approved: item.approved, rejected: item.rejected },
+    ]),
+  );
+  const monthlyActivity = Array.from({ length: 6 }, (_, index) => {
+    const date = new Date(monthStart);
+    date.setUTCMonth(date.getUTCMonth() + index);
+    const key = `${date.getUTCFullYear()}-${date.getUTCMonth() + 1}`;
+    const decisions = applicationDecisionsByMonth.get(key);
+    return {
+      month: date.toLocaleString("en-US", { month: "short", timeZone: "UTC" }),
+      orders: orderCountsByMonth.get(key) ?? 0,
+      approvedApplications: decisions?.approved ?? 0,
+      rejectedApplications: decisions?.rejected ?? 0,
+    };
+  });
 
   return {
     stats: { totalUsers, totalSellers, totalListings, totalOrders },
@@ -426,6 +553,15 @@ const loadDashboard = async () => {
       total: order.amount,
       status: order.status,
     })),
+    analytics: {
+      monthlyActivity,
+      popularCategories,
+      sellerApplications: {
+        pending: applicationCounts.get("pending") ?? 0,
+        approved: applicationCounts.get("approved") ?? 0,
+        rejected: applicationCounts.get("rejected") ?? 0,
+      },
+    },
   };
 };
 
@@ -458,6 +594,7 @@ const loadListings = async (status?: ListingStatus) => {
     condition: listing.condition,
     location: listing.location,
     status: listing.status,
+    isFeatured: listing.isFeatured,
     seller: sellerNames.get(listing.sellerId.toHexString()) ?? "Seller unavailable",
     category:
       categoryNames.get(listing.categoryId.toHexString()) ?? "Category unavailable",
@@ -480,6 +617,24 @@ const reviewListing = async (id: string, status: "approved" | "rejected") => {
   );
   return existing
     ? { kind: "already-reviewed" as const }
+    : { kind: "not-found" as const };
+};
+
+const setListingFeatured = async (id: string, isFeatured: boolean) => {
+  if (!ObjectId.isValid(id)) return { kind: "not-found" as const };
+  const listingId = new ObjectId(id);
+  const listing = await listingCollection.findOneAndUpdate(
+    { _id: listingId, status: "approved" },
+    { $set: { isFeatured, updatedAt: new Date() } },
+    { returnDocument: "after" },
+  );
+  if (listing) return { kind: "updated" as const, isFeatured: listing.isFeatured };
+  const existing = await listingCollection.findOne(
+    { _id: listingId },
+    { projection: { _id: 1 } },
+  );
+  return existing
+    ? { kind: "not-approved" as const }
     : { kind: "not-found" as const };
 };
 
@@ -1002,6 +1157,7 @@ const adminService = {
   loadDashboard,
   loadListings,
   reviewListing,
+  setListingFeatured,
   loadSellerApplications,
   loadSellerApplicationById,
   reviewSellerApplication,

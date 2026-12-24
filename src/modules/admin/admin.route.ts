@@ -10,6 +10,7 @@ adminRouter.patch("/users/:id/ban", adminController.toggleUserBan);
 adminRouter.patch("/users/:id/promote", adminController.promoteUserToSeller);
 adminRouter.get("/listings", adminController.getListings);
 adminRouter.patch("/listings/:id/status", adminController.reviewListing);
+adminRouter.patch("/listings/:id/featured", adminController.setListingFeatured);
 adminRouter.get(
   "/seller-applications",
   adminController.getSellerApplications,
