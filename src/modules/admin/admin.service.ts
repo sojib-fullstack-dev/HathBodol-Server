@@ -6,7 +6,9 @@ import {
   listingCollection,
   orderCollection,
   type ListingStatus,
+  type SellerOrderStatus,
 } from "../sellers/sellers.model.ts";
+import { buyerReviewCollection } from "../buyers/buyers.model.ts";
 import { categoryCollection } from "../categories/categories.model.ts";
 import {
   ObjectId,
@@ -693,6 +695,309 @@ const promoteUserToSeller = async (userId: string) => {
   return { kind: "updated" as const, user: toAdminUserResponse(updated) };
 };
 
+type PaymentRecord = {
+  _id: ObjectId;
+  orderId?: ObjectId;
+  transactionId?: string;
+  amount?: number;
+  method?: string;
+  status?: "pending" | "paid" | "failed" | "refunded";
+  createdAt?: Date;
+};
+
+const paymentCollection = db.collection<PaymentRecord>("payments");
+
+const loadOrders = async (filters: {
+  status?: string;
+  paymentStatus?: string;
+  search?: string;
+}) => {
+  const query: Record<string, unknown> = {};
+  const validStatuses = new Set<SellerOrderStatus>([
+    "pending",
+    "confirmed",
+    "shipped",
+    "delivered",
+    "cancelled",
+    "refunded",
+  ]);
+  if (filters.status && validStatuses.has(filters.status as SellerOrderStatus)) {
+    query.status = filters.status;
+  }
+  if (
+    filters.paymentStatus === "unpaid" ||
+    filters.paymentStatus === "paid" ||
+    filters.paymentStatus === "failed" ||
+    filters.paymentStatus === "refunded"
+  ) {
+    query.paymentStatus = filters.paymentStatus;
+  }
+
+  const orders = await orderCollection
+    .find(query)
+    .sort({ createdAt: -1 })
+    .limit(200)
+    .toArray();
+
+  const userIds = Array.from(
+    new Set(
+      orders.flatMap((order) => [
+        order.buyerId.toHexString(),
+        order.sellerId.toHexString(),
+      ]),
+    ),
+  ).map((id) => new ObjectId(id));
+  const listingIds = Array.from(
+    new Set(orders.map((order) => order.listingId.toHexString())),
+  ).map((id) => new ObjectId(id));
+
+  const [users, listings] = await Promise.all([
+    userIds.length > 0
+      ? userCollectionName.find({ _id: { $in: userIds } }).toArray()
+      : [],
+    listingIds.length > 0
+      ? listingCollection.find({ _id: { $in: listingIds } }).toArray()
+      : [],
+  ]);
+
+  const userById = new Map(users.map((user) => [user._id.toHexString(), user]));
+  const listingById = new Map(
+    listings.map((listing) => [listing._id!.toHexString(), listing]),
+  );
+
+  const search = filters.search?.trim().toLowerCase() ?? "";
+
+  return orders
+    .map((order) => {
+      const buyer = userById.get(order.buyerId.toHexString());
+      const seller = userById.get(order.sellerId.toHexString());
+      const listing = listingById.get(order.listingId.toHexString());
+      return {
+        id: order._id!.toHexString(),
+        buyerName: buyer?.name ?? "Unknown buyer",
+        buyerEmail: buyer?.email ?? "",
+        sellerName: seller?.name ?? "Unknown seller",
+        listingTitle: listing?.title ?? "Listing unavailable",
+        amount: order.amount,
+        status: order.status,
+        paymentStatus: order.paymentStatus,
+        createdAt: order.createdAt,
+      };
+    })
+    .filter((order) => {
+      if (!search) return true;
+      return (
+        order.id.toLowerCase().includes(search) ||
+        order.buyerName.toLowerCase().includes(search) ||
+        order.buyerEmail.toLowerCase().includes(search) ||
+        order.sellerName.toLowerCase().includes(search) ||
+        order.listingTitle.toLowerCase().includes(search)
+      );
+    });
+};
+
+const updateOrderStatus = async (
+  orderId: string,
+  status: "cancelled" | "refunded",
+) => {
+  if (!ObjectId.isValid(orderId)) return { kind: "not-found" as const };
+  const existing = await orderCollection.findOne({ _id: new ObjectId(orderId) });
+  if (!existing) return { kind: "not-found" as const };
+  if (existing.status === status) return { kind: "unchanged" as const };
+
+  const updateFields: Record<string, unknown> = {
+    status,
+    updatedAt: new Date(),
+  };
+  if (status === "refunded" && existing.paymentStatus === "paid") {
+    updateFields.paymentStatus = "refunded";
+  }
+
+  const updated = await orderCollection.findOneAndUpdate(
+    { _id: existing._id },
+    { $set: updateFields },
+    { returnDocument: "after" },
+  );
+  if (!updated) return { kind: "not-found" as const };
+
+  return {
+    kind: "updated" as const,
+    order: {
+      id: updated._id!.toHexString(),
+      status: updated.status,
+      paymentStatus: updated.paymentStatus,
+    },
+  };
+};
+
+const loadReviews = async (filters: { rating?: number; search?: string }) => {
+  const query: Record<string, unknown> = {};
+  if (filters.rating && filters.rating >= 1 && filters.rating <= 5) {
+    query.rating = filters.rating;
+  }
+
+  const reviews = await buyerReviewCollection
+    .find(query)
+    .sort({ createdAt: -1 })
+    .limit(200)
+    .toArray();
+
+  const userIds = Array.from(
+    new Set(
+      reviews.flatMap((review) => [
+        review.reviewerId.toHexString(),
+        review.sellerId.toHexString(),
+      ]),
+    ),
+  ).map((id) => new ObjectId(id));
+  const listingIds = Array.from(
+    new Set(reviews.map((review) => review.listingId.toHexString())),
+  ).map((id) => new ObjectId(id));
+
+  const [users, listings] = await Promise.all([
+    userIds.length > 0
+      ? userCollectionName.find({ _id: { $in: userIds } }).toArray()
+      : [],
+    listingIds.length > 0
+      ? listingCollection.find({ _id: { $in: listingIds } }).toArray()
+      : [],
+  ]);
+
+  const userById = new Map(users.map((user) => [user._id.toHexString(), user]));
+  const listingById = new Map(
+    listings.map((listing) => [listing._id!.toHexString(), listing]),
+  );
+
+  const search = filters.search?.trim().toLowerCase() ?? "";
+
+  return reviews
+    .map((review) => {
+      const reviewer = userById.get(review.reviewerId.toHexString());
+      const seller = userById.get(review.sellerId.toHexString());
+      const listing = listingById.get(review.listingId.toHexString());
+      return {
+        id: review._id!.toHexString(),
+        orderId: review.orderId.toHexString(),
+        reviewerName: reviewer?.name ?? "Unknown buyer",
+        sellerName: seller?.name ?? "Unknown seller",
+        listingTitle: listing?.title ?? "Listing unavailable",
+        rating: review.rating,
+        comment: review.comment,
+        createdAt: review.createdAt,
+      };
+    })
+    .filter((review) => {
+      if (!search) return true;
+      return (
+        review.comment.toLowerCase().includes(search) ||
+        review.reviewerName.toLowerCase().includes(search) ||
+        review.sellerName.toLowerCase().includes(search) ||
+        review.listingTitle.toLowerCase().includes(search)
+      );
+    });
+};
+
+const deleteReview = async (reviewId: string) => {
+  if (!ObjectId.isValid(reviewId)) return false;
+  const result = await buyerReviewCollection.deleteOne({
+    _id: new ObjectId(reviewId),
+  });
+  return result.deletedCount === 1;
+};
+
+const loadPayments = async (filters: { status?: string; search?: string }) => {
+  const query: Record<string, unknown> = {};
+  if (
+    filters.status === "pending" ||
+    filters.status === "paid" ||
+    filters.status === "failed" ||
+    filters.status === "refunded"
+  ) {
+    query.status = filters.status;
+  }
+
+  const payments = await paymentCollection
+    .find(query)
+    .sort({ createdAt: -1 })
+    .limit(200)
+    .toArray();
+
+  const orderIds = Array.from(
+    new Set(
+      payments
+        .map((payment) => payment.orderId?.toHexString())
+        .filter((id): id is string => Boolean(id)),
+    ),
+  ).map((id) => new ObjectId(id));
+
+  const orders =
+    orderIds.length > 0
+      ? await orderCollection.find({ _id: { $in: orderIds } }).toArray()
+      : [];
+  const orderById = new Map(
+    orders.map((order) => [order._id!.toHexString(), order]),
+  );
+
+  const userIds = Array.from(
+    new Set(
+      orders.flatMap((order) => [
+        order.buyerId.toHexString(),
+        order.sellerId.toHexString(),
+      ]),
+    ),
+  ).map((id) => new ObjectId(id));
+
+  const users =
+    userIds.length > 0
+      ? await userCollectionName.find({ _id: { $in: userIds } }).toArray()
+      : [];
+  const userById = new Map(users.map((user) => [user._id.toHexString(), user]));
+
+  const search = filters.search?.trim().toLowerCase() ?? "";
+
+  const mapped = payments
+    .map((payment) => {
+      const orderId = payment.orderId?.toHexString() ?? "";
+      const order = orderById.get(orderId);
+      const buyer = order
+        ? userById.get(order.buyerId.toHexString())
+        : undefined;
+      const seller = order
+        ? userById.get(order.sellerId.toHexString())
+        : undefined;
+      return {
+        id: payment._id.toHexString(),
+        transactionId: payment.transactionId ?? payment._id.toHexString(),
+        orderId,
+        buyerName: buyer?.name ?? "Unknown buyer",
+        sellerName: seller?.name ?? "Unknown seller",
+        amount: typeof payment.amount === "number" ? payment.amount : 0,
+        method: payment.method ?? "stripe",
+        status: payment.status ?? "pending",
+        createdAt: payment.createdAt ?? new Date(),
+      };
+    })
+    .filter((payment) => {
+      if (!search) return true;
+      return (
+        payment.transactionId.toLowerCase().includes(search) ||
+        payment.orderId.toLowerCase().includes(search) ||
+        payment.buyerName.toLowerCase().includes(search) ||
+        payment.sellerName.toLowerCase().includes(search)
+      );
+    });
+
+  const totalRevenue = mapped
+    .filter((payment) => payment.status === "paid")
+    .reduce((sum, payment) => sum + payment.amount, 0);
+
+  return {
+    totalRevenue,
+    totalCount: mapped.length,
+    payments: mapped,
+  };
+};
+
 const adminService = {
   loadDashboard,
   loadListings,
@@ -707,6 +1012,11 @@ const adminService = {
   loadUsers,
   setUserBanStatus,
   promoteUserToSeller,
+  loadOrders,
+  updateOrderStatus,
+  loadReviews,
+  deleteReview,
+  loadPayments,
 };
 
 export default adminService;

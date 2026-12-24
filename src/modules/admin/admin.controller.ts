@@ -259,6 +259,97 @@ const promoteUserToSeller = async (req: Request, res: Response) => {
   }
 };
 
+const getOrders = async (req: Request, res: Response) => {
+  if (!(await getAdminUser(req, res))) return;
+  try {
+    const status =
+      typeof req.query.status === "string" ? req.query.status : undefined;
+    const paymentStatus =
+      typeof req.query.paymentStatus === "string"
+        ? req.query.paymentStatus
+        : undefined;
+    const search =
+      typeof req.query.search === "string" ? req.query.search : undefined;
+    return res.json(
+      await adminService.loadOrders({ status, paymentStatus, search }),
+    );
+  } catch (error) {
+    console.error("Could not load admin orders.", error);
+    return res.status(500).json({ message: "Could not load orders." });
+  }
+};
+
+const updateOrderStatus = async (req: Request, res: Response) => {
+  if (!(await getAdminUser(req, res))) return;
+  const status = req.body?.status;
+  if (status !== "cancelled" && status !== "refunded") {
+    return res
+      .status(400)
+      .json({ message: "Order status must be cancelled or refunded." });
+  }
+  try {
+    const result = await adminService.updateOrderStatus(
+      String(req.params.id),
+      status,
+    );
+    if (result.kind === "not-found") {
+      return res.status(404).json({ message: "Order not found." });
+    }
+    if (result.kind === "unchanged") {
+      return res.status(409).json({ message: `Order is already ${status}.` });
+    }
+    return res.json(result.order);
+  } catch (error) {
+    console.error("Could not update order status.", error);
+    return res.status(500).json({ message: "Could not update order status." });
+  }
+};
+
+const getReviews = async (req: Request, res: Response) => {
+  if (!(await getAdminUser(req, res))) return;
+  try {
+    const ratingParam = Number(req.query.rating);
+    const rating =
+      Number.isInteger(ratingParam) && ratingParam >= 1 && ratingParam <= 5
+        ? ratingParam
+        : undefined;
+    const search =
+      typeof req.query.search === "string" ? req.query.search : undefined;
+    return res.json(await adminService.loadReviews({ rating, search }));
+  } catch (error) {
+    console.error("Could not load admin reviews.", error);
+    return res.status(500).json({ message: "Could not load reviews." });
+  }
+};
+
+const deleteReview = async (req: Request, res: Response) => {
+  if (!(await getAdminUser(req, res))) return;
+  try {
+    const deleted = await adminService.deleteReview(String(req.params.id));
+    if (!deleted) {
+      return res.status(404).json({ message: "Review not found." });
+    }
+    return res.json({ message: "Review deleted." });
+  } catch (error) {
+    console.error("Could not delete review.", error);
+    return res.status(500).json({ message: "Could not delete review." });
+  }
+};
+
+const getPayments = async (req: Request, res: Response) => {
+  if (!(await getAdminUser(req, res))) return;
+  try {
+    const status =
+      typeof req.query.status === "string" ? req.query.status : undefined;
+    const search =
+      typeof req.query.search === "string" ? req.query.search : undefined;
+    return res.json(await adminService.loadPayments({ status, search }));
+  } catch (error) {
+    console.error("Could not load admin payments.", error);
+    return res.status(500).json({ message: "Could not load payments." });
+  }
+};
+
 export default {
   getDashboard,
   getListings,
@@ -270,4 +361,9 @@ export default {
   getUsers,
   toggleUserBan,
   promoteUserToSeller,
+  getOrders,
+  updateOrderStatus,
+  getReviews,
+  deleteReview,
+  getPayments,
 };

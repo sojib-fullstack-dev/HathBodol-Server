@@ -30,5 +30,10 @@ adminRouter.get("/categories", categoriesController.listAdminCategories);
 adminRouter.post("/categories", categoriesController.createCategory);
 adminRouter.patch("/categories/:id", categoriesController.updateCategory);
 adminRouter.delete("/categories/:id", categoriesController.deleteCategory);
+adminRouter.get("/orders", adminController.getOrders);
+adminRouter.patch("/orders/:id/status", adminController.updateOrderStatus);
+adminRouter.get("/reviews", adminController.getReviews);
+adminRouter.delete("/reviews/:id", adminController.deleteReview);
+adminRouter.get("/payments", adminController.getPayments);
 
 export default adminRouter;
