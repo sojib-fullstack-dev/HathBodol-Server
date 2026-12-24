@@ -1,6 +1,69 @@
 import type { Request, Response } from "express";
+import type { ListingStatus } from "../sellers/sellers.model.ts";
 import { getAdminUser } from "../../middleware/auth.middleware.ts";
 import adminService from "./admin.service.ts";
+
+const listingStatuses: ListingStatus[] = [
+  "pending",
+  "approved",
+  "rejected",
+  "sold",
+];
+
+const getDashboard = async (req: Request, res: Response) => {
+  if (!(await getAdminUser(req, res))) return;
+
+  try {
+    return res.json(await adminService.loadDashboard());
+  } catch (error) {
+    console.error("Could not load admin dashboard.", error);
+    return res.status(500).json({ message: "Could not load admin dashboard." });
+  }
+};
+
+const getListings = async (req: Request, res: Response) => {
+  if (!(await getAdminUser(req, res))) return;
+  const status = req.query.status;
+  if (
+    status !== undefined &&
+    (typeof status !== "string" || !listingStatuses.includes(status as ListingStatus))
+  ) {
+    return res.status(400).json({ message: "Invalid listing status filter." });
+  }
+
+  try {
+    return res.json(
+      await adminService.loadListings(status as ListingStatus | undefined),
+    );
+  } catch (error) {
+    console.error("Could not load admin listings.", error);
+    return res.status(500).json({ message: "Could not load listings." });
+  }
+};
+
+const reviewListing = async (req: Request, res: Response) => {
+  if (!(await getAdminUser(req, res))) return;
+  const status = req.body?.status;
+  if (status !== "approved" && status !== "rejected") {
+    return res.status(400).json({ message: "Status must be approved or rejected." });
+  }
+
+  try {
+    const result = await adminService.reviewListing(String(req.params.id), status);
+    if (result.kind === "not-found") {
+      return res.status(404).json({ message: "Listing not found." });
+    }
+    if (result.kind === "already-reviewed") {
+      return res.status(409).json({
+        message: "Only pending listings can be approved or rejected.",
+      });
+    }
+    return res.json({ message: `Listing ${status}.` });
+  } catch (error) {
+    console.error("Could not review listing.", error);
+    return res.status(500).json({ message: "Could not update listing status." });
+  }
+};
 
 const getSellerApplications = async (req: Request, res: Response) => {
   if (!(await getAdminUser(req, res))) return;
@@ -126,6 +189,9 @@ const downloadSellerApplicationDocument = async (
 };
 
 export default {
+  getDashboard,
+  getListings,
+  reviewListing,
   getSellerApplications,
   getSellerApplicationById,
   reviewSellerApplication,

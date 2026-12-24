@@ -3,6 +3,12 @@ import { Readable } from "node:stream";
 import { client, db } from "../../config/db.ts";
 import { userCollectionName, type User } from "../users/users.model.ts";
 import {
+  listingCollection,
+  orderCollection,
+  type ListingStatus,
+} from "../sellers/sellers.model.ts";
+import { categoryCollection } from "../categories/categories.model.ts";
+import {
   ObjectId,
   sellerApplicationCollection,
   type SellerApplication,
@@ -361,6 +367,124 @@ const loadSellerApplications = async (status?: SellerApplicationStatus) => {
   );
 };
 
+const loadDashboard = async () => {
+  const [
+    totalUsers,
+    totalSellers,
+    totalListings,
+    totalOrders,
+    listingStatuses,
+    orders,
+  ] = await Promise.all([
+    userCollectionName.countDocuments({ role: "user" }),
+    userCollectionName.countDocuments({ role: "seller" }),
+    listingCollection.countDocuments(),
+    orderCollection.countDocuments(),
+    listingCollection
+      .aggregate<{ _id: string; count: number }>([
+        { $group: { _id: "$status", count: { $sum: 1 } } },
+      ])
+      .toArray(),
+    orderCollection.find().sort({ createdAt: -1 }).limit(5).toArray(),
+  ]);
+  const [buyers, listings] = await Promise.all([
+    userCollectionName
+      .find({ _id: { $in: uniqueObjectIds(orders.map((order) => order.buyerId)) } })
+      .toArray(),
+    listingCollection
+      .find({ _id: { $in: uniqueObjectIds(orders.map((order) => order.listingId)) } })
+      .toArray(),
+  ]);
+  const buyerNames = new Map(
+    buyers.map((buyer) => [buyer._id.toHexString(), buyer.name]),
+  );
+  const listingNames = new Map(
+    listings.map((listing) => [listing._id.toHexString(), listing.title]),
+  );
+  const statusCounts = new Map(
+    listingStatuses.map(({ _id, count }) => [_id, count]),
+  );
+
+  return {
+    stats: { totalUsers, totalSellers, totalListings, totalOrders },
+    listingStatuses: {
+      total: totalListings,
+      items: [
+        { label: "Active", count: statusCounts.get("approved") ?? 0, tone: "green" },
+        { label: "Pending review", count: statusCounts.get("pending") ?? 0, tone: "amber" },
+        { label: "Rejected", count: statusCounts.get("rejected") ?? 0, tone: "rose" },
+        { label: "Sold", count: statusCounts.get("sold") ?? 0, tone: "blue" },
+      ],
+    },
+    recentOrders: orders.map((order) => ({
+      id: order._id.toHexString(),
+      buyer: buyerNames.get(order.buyerId.toHexString()) ?? "Buyer unavailable",
+      item: listingNames.get(order.listingId.toHexString()) ?? "Listing unavailable",
+      date: order.createdAt,
+      total: order.amount,
+      status: order.status,
+    })),
+  };
+};
+
+const loadListings = async (status?: ListingStatus) => {
+  const listings = await listingCollection
+    .find(status ? { status } : {})
+    .sort({ createdAt: -1 })
+    .toArray();
+  const [sellers, categories] = await Promise.all([
+    userCollectionName
+      .find({ _id: { $in: uniqueObjectIds(listings.map((listing) => listing.sellerId)) } })
+      .toArray(),
+    categoryCollection
+      .find({ _id: { $in: uniqueObjectIds(listings.map((listing) => listing.categoryId)) } })
+      .toArray(),
+  ]);
+  const sellerNames = new Map(
+    sellers.map((seller) => [seller._id.toHexString(), seller.name]),
+  );
+  const categoryNames = new Map(
+    categories.map((category) => [category._id.toHexString(), category.name]),
+  );
+
+  return listings.map((listing) => ({
+    id: listing._id.toHexString(),
+    title: listing.title,
+    description: listing.description,
+    image: listing.images[0] ?? null,
+    price: listing.price,
+    condition: listing.condition,
+    location: listing.location,
+    status: listing.status,
+    seller: sellerNames.get(listing.sellerId.toHexString()) ?? "Seller unavailable",
+    category:
+      categoryNames.get(listing.categoryId.toHexString()) ?? "Category unavailable",
+    createdAt: listing.createdAt,
+  }));
+};
+
+const reviewListing = async (id: string, status: "approved" | "rejected") => {
+  if (!ObjectId.isValid(id)) return { kind: "not-found" as const };
+  const listingId = new ObjectId(id);
+  const listing = await listingCollection.findOneAndUpdate(
+    { _id: listingId, status: "pending" },
+    { $set: { status, updatedAt: new Date() } },
+    { returnDocument: "after" },
+  );
+  if (listing) return { kind: "updated" as const };
+  const existing = await listingCollection.findOne(
+    { _id: listingId },
+    { projection: { _id: 1 } },
+  );
+  return existing
+    ? { kind: "already-reviewed" as const }
+    : { kind: "not-found" as const };
+};
+
+function uniqueObjectIds(ids: ObjectId[]) {
+  return [...new Map(ids.map((id) => [id.toHexString(), id])).values()];
+}
+
 const loadSellerApplicationById = async (id: string) => {
   if (!ObjectId.isValid(id)) return null;
 
@@ -468,6 +592,9 @@ const reviewSellerApplication = async (
 };
 
 const adminService = {
+  loadDashboard,
+  loadListings,
+  reviewListing,
   loadSellerApplications,
   loadSellerApplicationById,
   reviewSellerApplication,

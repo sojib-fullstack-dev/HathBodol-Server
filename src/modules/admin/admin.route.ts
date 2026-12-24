@@ -4,6 +4,9 @@ import adminController from "./admin.controller.ts";
 
 const adminRouter = Router();
 
+adminRouter.get("/dashboard", adminController.getDashboard);
+adminRouter.get("/listings", adminController.getListings);
+adminRouter.patch("/listings/:id/status", adminController.reviewListing);
 adminRouter.get(
   "/seller-applications",
   adminController.getSellerApplications,
