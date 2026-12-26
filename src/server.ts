@@ -4,6 +4,8 @@ import { migrateLegacySellerApplications } from "./modules/admin/admin.service.t
 import { ensureCategoryIndexes } from "./modules/categories/categories.service.ts";
 import { ensureListingIndexes } from "./modules/sellers/sellers.model.ts";
 import { ensureBuyerIndexes } from "./modules/buyers/buyers.model.ts";
+import paymentsService from "./modules/payments/payments.service.ts";
+import { ensurePaymentIndexes } from "./modules/payments/payments.model.ts";
 
 const startServer = async () => {
   await connectToMongoDB();
@@ -11,6 +13,8 @@ const startServer = async () => {
   await ensureCategoryIndexes();
   await ensureListingIndexes();
   await ensureBuyerIndexes();
+  await ensurePaymentIndexes();
+  paymentsService.startReservationCleanup();
   const port = Number(process.env.PORT ?? 5000);
 
   app.listen(port, () => {

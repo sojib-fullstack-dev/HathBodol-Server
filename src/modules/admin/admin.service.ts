@@ -856,7 +856,13 @@ type PaymentRecord = {
   transactionId?: string;
   amount?: number;
   method?: string;
-  status?: "pending" | "paid" | "failed" | "refunded";
+  status?:
+    | "pending"
+    | "paid"
+    | "failed"
+    | "refunded"
+    | "refund-required";
+  refundRequired?: boolean;
   createdAt?: Date;
 };
 
@@ -1066,7 +1072,8 @@ const loadPayments = async (filters: { status?: string; search?: string }) => {
     filters.status === "pending" ||
     filters.status === "paid" ||
     filters.status === "failed" ||
-    filters.status === "refunded"
+    filters.status === "refunded" ||
+    filters.status === "refund-required"
   ) {
     query.status = filters.status;
   }
@@ -1129,6 +1136,7 @@ const loadPayments = async (filters: { status?: string; search?: string }) => {
         amount: typeof payment.amount === "number" ? payment.amount : 0,
         method: payment.method ?? "stripe",
         status: payment.status ?? "pending",
+        refundRequired: payment.refundRequired ?? false,
         createdAt: payment.createdAt ?? new Date(),
       };
     })

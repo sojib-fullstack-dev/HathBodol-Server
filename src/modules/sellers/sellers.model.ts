@@ -15,6 +15,8 @@ export interface Listing {
   condition: ListingCondition;
   location: string;
   status: ListingStatus;
+  reservationOrderId?: ObjectId;
+  reservedUntil?: Date;
   isFeatured: boolean;
   views: number;
   createdAt: Date;
@@ -35,6 +37,8 @@ export interface SellerOrder {
   sellerId: ObjectId;
   listingId: ObjectId;
   amount: number;
+  transactionId?: string;
+  expiresAt?: Date;
   status: SellerOrderStatus;
   paymentStatus: "unpaid" | "paid" | "failed" | "refunded";
   createdAt: Date;
