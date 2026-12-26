@@ -16,6 +16,9 @@ import {
   type SellerApplication,
 } from "./admin.model.ts";
 
+type AdminUserRecord = Omit<User, "_id"> & { _id: ObjectId | string };
+const adminUserCollection = db.collection<AdminUserRecord>("users");
+
 type SellerApplicationData = {
   userId: string;
   businessName?: string;
@@ -751,8 +754,19 @@ const reviewSellerApplication = async (
 const escapeRegex = (value: string) =>
   value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
-const toAdminUserResponse = (user: User) => ({
-  id: user._id.toHexString(),
+function parseAdminUserId(id: string): ObjectId | string | null {
+  if (id.startsWith("string:")) {
+    const stringId = id.slice("string:".length);
+    return stringId.length > 0 && stringId.length <= 200 ? stringId : null;
+  }
+  return /^[\da-f]{24}$/i.test(id) ? new ObjectId(id) : null;
+}
+
+const toAdminUserResponse = (user: AdminUserRecord) => ({
+  id:
+    user._id instanceof ObjectId
+      ? user._id.toHexString()
+      : `string:${user._id}`,
   name: user.name,
   email: user.email,
   image: user.profileImage ?? user.image ?? null,
@@ -791,7 +805,7 @@ const loadUsers = async (filters: {
     query.$or = [{ name: pattern }, { email: pattern }];
   }
 
-  const users = await userCollectionName
+  const users = await adminUserCollection
     .find(query)
     .sort({ createdAt: -1 })
     .limit(200)
@@ -805,14 +819,17 @@ const setUserBanStatus = async (
   adminId: string,
   isBanned: boolean,
 ) => {
-  if (!ObjectId.isValid(userId)) return { kind: "not-found" as const };
-  if (userId === adminId) return { kind: "self-action" as const };
+  const id = parseAdminUserId(userId);
+  if (id === null) return { kind: "not-found" as const };
+  if (id instanceof ObjectId && id.toHexString() === adminId) {
+    return { kind: "self-action" as const };
+  }
 
-  const target = await userCollectionName.findOne({ _id: new ObjectId(userId) });
+  const target = await adminUserCollection.findOne({ _id: id });
   if (!target) return { kind: "not-found" as const };
   if (target.role === "admin") return { kind: "protected-admin" as const };
 
-  const updated = await userCollectionName.findOneAndUpdate(
+  const updated = await adminUserCollection.findOneAndUpdate(
     { _id: target._id },
     { $set: { isBanned, updatedAt: new Date() } },
     { returnDocument: "after" },
@@ -823,9 +840,10 @@ const setUserBanStatus = async (
 };
 
 const promoteUserToSeller = async (userId: string) => {
-  if (!ObjectId.isValid(userId)) return { kind: "not-found" as const };
+  const id = parseAdminUserId(userId);
+  if (id === null) return { kind: "not-found" as const };
 
-  const target = await userCollectionName.findOne({ _id: new ObjectId(userId) });
+  const target = await adminUserCollection.findOne({ _id: id });
   if (!target) return { kind: "not-found" as const };
   if (target.role === "admin") return { kind: "protected-admin" as const };
   if (target.isBanned) return { kind: "banned-user" as const };
@@ -833,7 +851,7 @@ const promoteUserToSeller = async (userId: string) => {
     return { kind: "already-seller" as const };
   }
 
-  const updated = await userCollectionName.findOneAndUpdate(
+  const updated = await adminUserCollection.findOneAndUpdate(
     { _id: target._id },
     {
       $set: {
