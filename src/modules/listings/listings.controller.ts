@@ -63,3 +63,4 @@ export default {
   listPublicListings,
   getPublicListing,
 };
+

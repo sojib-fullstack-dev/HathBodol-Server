@@ -12,6 +12,8 @@ import router from "./routes/index.ts";
 
 const app: Express = express();
 
+app.set("trust proxy", 1);
+
 app.use(
   cors({
     origin: process.env.CLIENT_URL ?? "http://localhost:3000",

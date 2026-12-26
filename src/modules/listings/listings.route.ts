@@ -7,3 +7,4 @@ listingsRouter.get("/", listingsController.listPublicListings);
 listingsRouter.get("/:id", listingsController.getPublicListing);
 
 export default listingsRouter;
+
