@@ -568,10 +568,23 @@ const loadDashboard = async () => {
   };
 };
 
-const loadListings = async (status?: ListingStatus) => {
+const loadListings = async (
+  status?: ListingStatus,
+  requestedPage = 1,
+  requestedLimit = 10,
+) => {
+  const filter = status ? { status } : {};
+  const limit = Math.min(Math.max(requestedLimit, 1), 50);
+  const total = await listingCollection.countDocuments(filter);
+  const totalPages = Math.max(Math.ceil(total / limit), 1);
+  const page = Math.min(Math.max(requestedPage, 1), totalPages);
+  const skip = (page - 1) * limit;
+
   const listings = await listingCollection
-    .find(status ? { status } : {})
+    .find(filter)
     .sort({ createdAt: -1 })
+    .skip(skip)
+    .limit(limit)
     .toArray();
   const [sellers, categories] = await Promise.all([
     userCollectionName
@@ -588,21 +601,27 @@ const loadListings = async (status?: ListingStatus) => {
     categories.map((category) => [category._id.toHexString(), category.name]),
   );
 
-  return listings.map((listing) => ({
-    id: listing._id.toHexString(),
-    title: listing.title,
-    description: listing.description,
-    image: listing.images[0] ?? null,
-    price: listing.price,
-    condition: listing.condition,
-    location: listing.location,
-    status: listing.status,
-    isFeatured: listing.isFeatured,
-    seller: sellerNames.get(listing.sellerId.toHexString()) ?? "Seller unavailable",
-    category:
-      categoryNames.get(listing.categoryId.toHexString()) ?? "Category unavailable",
-    createdAt: listing.createdAt,
-  }));
+  return {
+    items: listings.map((listing) => ({
+      id: listing._id.toHexString(),
+      title: listing.title,
+      description: listing.description,
+      image: listing.images[0] ?? null,
+      price: listing.price,
+      condition: listing.condition,
+      location: listing.location,
+      status: listing.status,
+      isFeatured: listing.isFeatured,
+      seller: sellerNames.get(listing.sellerId.toHexString()) ?? "Seller unavailable",
+      category:
+        categoryNames.get(listing.categoryId.toHexString()) ?? "Category unavailable",
+      createdAt: listing.createdAt,
+    })),
+    total,
+    page,
+    limit,
+    totalPages,
+  };
 };
 
 const reviewListing = async (id: string, status: "approved" | "rejected") => {
@@ -782,6 +801,8 @@ const loadUsers = async (filters: {
   search?: string;
   role?: string;
   status?: string;
+  page?: number;
+  limit?: number;
 }) => {
   const query: Record<string, unknown> = {};
 
@@ -805,13 +826,26 @@ const loadUsers = async (filters: {
     query.$or = [{ name: pattern }, { email: pattern }];
   }
 
+  const limit = Math.min(Math.max(filters.limit ?? 10, 1), 50);
+  const total = await adminUserCollection.countDocuments(query);
+  const totalPages = Math.max(Math.ceil(total / limit), 1);
+  const page = Math.min(Math.max(filters.page ?? 1, 1), totalPages);
+  const skip = (page - 1) * limit;
+
   const users = await adminUserCollection
     .find(query)
     .sort({ createdAt: -1 })
-    .limit(200)
+    .skip(skip)
+    .limit(limit)
     .toArray();
 
-  return users.map(toAdminUserResponse);
+  return {
+    items: users.map(toAdminUserResponse),
+    total,
+    page,
+    limit,
+    totalPages,
+  };
 };
 
 const setUserBanStatus = async (

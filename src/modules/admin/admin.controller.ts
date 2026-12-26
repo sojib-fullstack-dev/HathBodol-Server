@@ -31,9 +31,18 @@ const getListings = async (req: Request, res: Response) => {
     return res.status(400).json({ message: "Invalid listing status filter." });
   }
 
+  const pageRaw = Number(req.query.page);
+  const limitRaw = Number(req.query.limit);
+  const page = Number.isInteger(pageRaw) && pageRaw > 0 ? pageRaw : 1;
+  const limit = Number.isInteger(limitRaw) && limitRaw > 0 ? limitRaw : 10;
+
   try {
     return res.json(
-      await adminService.loadListings(status as ListingStatus | undefined),
+      await adminService.loadListings(
+        status as ListingStatus | undefined,
+        page,
+        limit,
+      ),
     );
   } catch (error) {
     console.error("Could not load admin listings.", error);
@@ -227,7 +236,14 @@ const getUsers = async (req: Request, res: Response) => {
     const role = typeof req.query.role === "string" ? req.query.role : undefined;
     const status =
       typeof req.query.status === "string" ? req.query.status : undefined;
-    return res.json(await adminService.loadUsers({ search, role, status }));
+    const pageRaw = Number(req.query.page);
+    const limitRaw = Number(req.query.limit);
+    const page = Number.isInteger(pageRaw) && pageRaw > 0 ? pageRaw : 1;
+    const limit = Number.isInteger(limitRaw) && limitRaw > 0 ? limitRaw : 10;
+
+    return res.json(
+      await adminService.loadUsers({ search, role, status, page, limit }),
+    );
   } catch (error) {
     console.error("Could not load admin users.", error);
     return res.status(500).json({ message: "Could not load users." });
